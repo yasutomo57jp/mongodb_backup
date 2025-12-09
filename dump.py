@@ -55,8 +55,8 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def get_database_name(client: MongoClient, uri: str, db_arg: str | None) -> str:
-    """Extract database name from URI or argument."""
+def get_database_name(client: MongoClient, uri: str, db_arg: str | None) -> str | List[str]:
+    """Extract database name from URI or argument. Returns 'all' for all databases."""
     if db_arg:
         return db_arg
 
@@ -80,8 +80,14 @@ def get_database_name(client: MongoClient, uri: str, db_arg: str | None) -> str:
     print("Available databases:")
     for idx, db in enumerate(user_databases, 1):
         print(f"  {idx}. {db}")
+    print("  all. All databases")
 
-    choice = input("Select database number: ").strip()
+    choice = input("Select database number (or 'all'): ").strip().lower()
+
+    # Handle 'all' selection
+    if choice == "all":
+        return user_databases
+
     try:
         idx = int(choice) - 1
         if 0 <= idx < len(user_databases):
@@ -249,18 +255,45 @@ def main():
         client = MongoClient(args.uri, serverSelectionTimeoutMS=5000)
         client.admin.command("ping")
 
-        # Get database name
+        # Get database name(s)
         database_name = get_database_name(client, args.uri, args.database)
         client.close()
 
-        # Perform backup
-        backup_database(
-            args.uri,
-            database_name,
-            args.output,
-            args.batch_size,
-            args.max_docs_per_file,
-        )
+        # Handle multiple databases
+        if isinstance(database_name, list):
+            print(f"\nBacking up {len(database_name)} databases...")
+            output_path = Path(args.output)
+            base_name = output_path.stem
+            extension = output_path.suffix
+
+            for idx, db_name in enumerate(database_name, 1):
+                print(f"\n{'='*60}")
+                print(f"Database {idx}/{len(database_name)}: {db_name}")
+                print(f"{'='*60}")
+
+                # Generate output filename for this database
+                db_output = output_path.parent / f"{base_name}_{db_name}{extension}"
+
+                backup_database(
+                    args.uri,
+                    db_name,
+                    str(db_output),
+                    args.batch_size,
+                    args.max_docs_per_file,
+                )
+
+            print(f"\n{'='*60}")
+            print(f"All {len(database_name)} databases backed up successfully!")
+            print(f"{'='*60}")
+        else:
+            # Single database backup
+            backup_database(
+                args.uri,
+                database_name,
+                args.output,
+                args.batch_size,
+                args.max_docs_per_file,
+            )
 
     except KeyboardInterrupt:
         print("\nBackup cancelled by user", file=sys.stderr)
